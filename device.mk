@@ -300,9 +300,9 @@ PRODUCT_PACKAGES += \
     vendor_dsp_mountpoint \
     vendor_firmware_mnt_mountpoint
 
-# Popup Camera
+# XiaomiParts
 PRODUCT_PACKAGES += \
-    XiaomiPopupCamera
+    XiaomiParts
 
 # Power
 PRODUCT_PACKAGES += \
