@@ -25,11 +25,25 @@
 /data/vendor/fpdump(/.*)?                                       u:object_r:fingerprint_data_file:s0
 /sys/devices/virtual/touch/tp_dev/fod_status                    u:object_r:sysfs_fod:s0
 /sys/devices/virtual/touch/tp_dev/fp_state                      u:object_r:vendor_sysfs_sensors:s0
+/sys/devices/platform/goodix_ts.0/udfps_pressed                 u:object_r:vendor_sysfs_sensors:s0
+/sys/devices/platform/goodix_ts.0/udfps_enabled                 u:object_r:vendor_sysfs_sensors:s0
+/sys/devices/platform/goodix_ts.0/single_tap_pressed            u:object_r:vendor_sysfs_sensors:s0
+/sys/devices/platform/goodix_ts.0/single_tap_enabled            u:object_r:vendor_sysfs_sensors:s0
+/sys/devices/platform/goodix_ts.0/double_tap_pressed            u:object_r:vendor_sysfs_sensors:s0
+/sys/devices/platform/goodix_ts.0/double_tap_enabled            u:object_r:vendor_sysfs_sensors:s0
+
+# Haptics
+/sys/module/qti_haptics/parameters/vmax_mv_override             u:object_r:sysfs_vibrator:s0
 
 # HALs
 /vendor/bin/hw/android\.hardware\.biometrics\.fingerprint-service\.xiaomi                           u:object_r:hal_fingerprint_default_exec:s0
 /vendor/bin/hw/vendor\.xiaomi\.hardware\.motor@1\.0-service                                         u:object_r:hal_motor_default_exec:s0
+/vendor/bin/hw/vendor\.lineage\.livedisplay-service\.xiaomi_sm8150                                  u:object_r:hal_lineage_livedisplay_qti_exec:s0
 /vendor/bin/mlipayd@1\.1                                                                            u:object_r:hal_mlipay_default_exec:s0
+
+# Display controls
+/sys/devices/platform/soc/soc:qcom,dsi-display-primary/dc_dim    u:object_r:sysfs_anti_flicker:s0
+/sys/devices/platform/soc/soc:qcom,dsi-display-primary/hbm       u:object_r:sysfs_hbm:s0
 
 # Hexagon DSP-side executable needed for Halide operation
 # This is labeled as public_adsprpcd_file as it needs to be read by apps

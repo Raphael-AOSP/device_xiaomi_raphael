@@ -171,6 +171,20 @@ on boot
     chown system system /sys/class/sensors/apds9930-proximity/enable
     chown system system /sys/class/sensors/apds9930-proximity/poll_delay
 
+    # Enable UDFPS and tap gesture sensor events
+    chown system system /sys/devices/platform/goodix_ts.0/udfps_pressed
+    chmod 0660 /sys/devices/platform/goodix_ts.0/udfps_pressed
+    chown system system /sys/devices/platform/goodix_ts.0/udfps_enabled
+    chmod 0660 /sys/devices/platform/goodix_ts.0/udfps_enabled
+    chown system system /sys/devices/platform/goodix_ts.0/double_tap_pressed
+    chmod 0660 /sys/devices/platform/goodix_ts.0/double_tap_pressed
+    chown system system /sys/devices/platform/goodix_ts.0/double_tap_enabled
+    chmod 0660 /sys/devices/platform/goodix_ts.0/double_tap_enabled
+    chown system system /sys/devices/platform/goodix_ts.0/single_tap_pressed
+    chmod 0660 /sys/devices/platform/goodix_ts.0/single_tap_pressed
+    chown system system /sys/devices/platform/goodix_ts.0/single_tap_enabled
+    chmod 0660 /sys/devices/platform/goodix_ts.0/single_tap_enabled
+
     # Create directory used for display
     # for backward compatibility
     mkdir /persist/display 0770 system graphics
