@@ -143,6 +143,11 @@ PRODUCT_COPY_FILES += \
 
 $(call soong_config_set_bool,android_hardware_audio,skip_speaker_layout_channel_mask_field,true)
 
+# Codec2
+# The QTI decoders return UBWC buffers in block model mode, which FrameDecoder can't read.
+# Every video thumbnail then fails after a 2 second timeout.
+$(call soong_config_set_bool,stagefright,target_disable_thumbnail_block_model,true)
+
 # Bluetooth
 PRODUCT_PACKAGES += \
     android.hardware.bluetooth.audio-impl
