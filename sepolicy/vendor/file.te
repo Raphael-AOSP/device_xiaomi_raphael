@@ -8,3 +8,5 @@ type public_adsprpcd_file, file_type;
 # Nodes
 type sysfs_fod, sysfs_type, fs_type;
 type sysfs_touchpanel, sysfs_type, fs_type;
+type sysfs_anti_flicker, sysfs_type, fs_type;
+type sysfs_hbm, sysfs_type, fs_type;

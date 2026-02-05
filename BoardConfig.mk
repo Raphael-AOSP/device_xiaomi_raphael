@@ -152,6 +152,14 @@ TARGET_SYSTEM_PROP += $(DEVICE_PATH)/configs/properties/system.prop
 TARGET_SYSTEM_EXT_PROP += $(DEVICE_PATH)/configs/properties/system_ext.prop
 TARGET_VENDOR_PROP += $(DEVICE_PATH)/configs/properties/vendor.prop
 
+# Xiaomi SM8150 LiveDisplay extensions
+SOONG_CONFIG_NAMESPACES += xiaomiSm8150Vars
+SOONG_CONFIG_xiaomiSm8150Vars += \
+    livedisplay_support_anti_flicker \
+    livedisplay_support_sunlight_enhancement
+SOONG_CONFIG_xiaomiSm8150Vars_livedisplay_support_anti_flicker := true
+SOONG_CONFIG_xiaomiSm8150Vars_livedisplay_support_sunlight_enhancement := true
+
 # QCOM
 BOARD_USES_QCOM_HARDWARE := true
 
