@@ -257,6 +257,8 @@ LOCAL_KERNEL := device/xiaomi/raphael-kernel/Image
 PRODUCT_COPY_FILES += \
     $(LOCAL_KERNEL):kernel
 
+PRODUCT_OTA_ENFORCE_VINTF_KERNEL_REQUIREMENTS := false
+
 # Lights
 PRODUCT_PACKAGES += \
     android.hardware.light-service.lineage
