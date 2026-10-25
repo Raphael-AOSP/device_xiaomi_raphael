@@ -54,8 +54,9 @@ on init && property:ro.boot.hwc=GLOBAL
 on init && property:ro.boot.hwc=CN
     setprop ro.boot.product.hardware.sku raphael
 
-on property:ro.boot.product.hardware.sku=raphael
+on late-fs && property:ro.boot.product.hardware.sku=raphael
     enable vendor.nfc_hal_service
+    start vendor.nfc_hal_service
 
 on property:sys.boot_completed=1
     setprop vendor.powerhal.init 1
