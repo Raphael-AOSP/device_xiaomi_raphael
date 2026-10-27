@@ -136,10 +136,13 @@ service nv_mac /vendor/bin/nv_mac
     group system inet net_admin wifi net_raw
     oneshot
 
-service vendor.nfc_hal_service /vendor/bin/hw/android.hardware.nfc@1.2-service
+service vendor.nfc_hal_service /vendor/bin/hw/android.hardware.nfc2-service.nxp
     override
-    class hal
+    interface aidl android.hardware.nfc.INfc/default
+    interface aidl vendor.nxp.nxpnfc_aidl.INxpNfc/default
+    class early_hal
     user nfc
     group nfc drmrpc system
     task_profiles ServiceCapacityLow
+    oneshot
     disabled
