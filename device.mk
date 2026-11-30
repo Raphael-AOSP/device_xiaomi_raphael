@@ -286,11 +286,10 @@ PRODUCT_COPY_FILES += \
 PRODUCT_PACKAGES += \
     android.hardware.nfc2-service.nxp \
     com.android.nfc_extras \
+    libnfc-nci.conf \
+    libnfc-nxp_RF.conf \
+    libnfc-nxp.conf \
     Tag
-
-PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/configs/nfc/libnfc-nci.conf:$(TARGET_COPY_OUT_VENDOR)/etc/libnfc-nci.conf \
-    $(LOCAL_PATH)/configs/nfc/libnfc-nxp.conf:$(TARGET_COPY_OUT_VENDOR)/etc/libnfc-nxp.conf
 
 # Partitions
 PRODUCT_USE_DYNAMIC_PARTITIONS := true
