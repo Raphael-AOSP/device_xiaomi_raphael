@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020 The LineageOS Project
+ * Copyright (C) The LineageOS Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -26,8 +26,6 @@ import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.hardware.camera2.CameraManager;
-import android.media.AudioAttributes;
-import android.media.SoundPool;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Message;
@@ -36,47 +34,70 @@ import android.os.SystemClock;
 import android.os.UserHandle;
 import android.util.Log;
 import android.view.WindowManager;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 
 import org.lineageos.settings.R;
-import org.lineageos.settings.utils.FileUtils;
+import org.lineageos.settings.sensors.SensorsUtils;
 
 import vendor.xiaomi.hardware.motor.V1_0.IMotor;
 import vendor.xiaomi.hardware.motor.V1_0.IMotorCallback;
 import vendor.xiaomi.hardware.motor.V1_0.MotorEvent;
+
+import java.util.NoSuchElementException;
 
 public class PopupCameraService extends Service implements Handler.Callback {
 
     private static final String TAG = "PopupCameraService";
     private static final boolean DEBUG = false;
 
-    private int[] mSounds;
+    private IMotor mMotor = null;
+
+    private final Object mLock = new Object();
     private boolean mMotorBusy = false;
     private long mClosedEvent;
     private long mOpenEvent;
-
     private Handler mHandler = new Handler(this);
-    private IMotor mMotor = null;
-    private IMotorCallback mMotorStatusCallback;
     private boolean mMotorCalibrating = false;
     private boolean mErrorDialogShowing;
-    private final Object mLock = new Object();
-    private PopupCameraPreferences mPopupCameraPreferences;
+
     private SensorManager mSensorManager;
     private Sensor mFreeFallSensor;
-    private SoundPool mSoundPool;
 
-    private CameraManager.AvailabilityCallback availabilityCallback =
+    private IMotorCallback mMotorCallback = new IMotorCallback.Stub() {
+        @Override
+        public void onNotify(MotorEvent event) {
+            int status = event.vaalue;
+            int cookie = event.cookie;
+            if (DEBUG)
+                Log.d(TAG, "onNotify: cookie=" + cookie + ",status=" + status);
+            synchronized (mLock) {
+                if (status == Constants.MOTOR_STATUS_CALIB_OK ||
+                        status == Constants.MOTOR_STATUS_CALIB_ERROR) {
+                    mMotorCalibrating = false;
+                    showCalibrationResult(status);
+                } else if (status == Constants.MOTOR_STATUS_PRESSED) {
+                    updateMotor(Constants.CLOSE_CAMERA_STATE);
+                    goBackHome();
+                } else if (status == Constants.MOTOR_STATUS_POPUP_JAMMED ||
+                        status == Constants.MOTOR_STATUS_TAKEBACK_JAMMED) {
+                    showErrorDialog();
+                }
+            }
+        }
+    };
+
+    private CameraManager.AvailabilityCallback mAvailabilityCallback =
             new CameraManager.AvailabilityCallback() {
         @Override
         public void onCameraClosed(@NonNull String cameraId) {
             super.onCameraClosed(cameraId);
             if (cameraId.equals(Constants.FRONT_CAMERA_ID)) {
                 mClosedEvent = SystemClock.elapsedRealtime();
-                if (SystemClock.elapsedRealtime() - mOpenEvent
-                        < Constants.CAMERA_EVENT_DELAY_TIME && mHandler.hasMessages(
-                        Constants.MSG_CAMERA_OPEN)) {
+                if (SystemClock.elapsedRealtime() - mOpenEvent <
+                        Constants.CAMERA_EVENT_DELAY_TIME &&
+                        mHandler.hasMessages(Constants.MSG_CAMERA_OPEN)) {
                     mHandler.removeMessages(Constants.MSG_CAMERA_OPEN);
                 }
                 mHandler.sendEmptyMessageDelayed(Constants.MSG_CAMERA_CLOSED,
@@ -89,9 +110,9 @@ public class PopupCameraService extends Service implements Handler.Callback {
             super.onCameraOpened(cameraId, packageId);
             if (cameraId.equals(Constants.FRONT_CAMERA_ID)) {
                 mOpenEvent = SystemClock.elapsedRealtime();
-                if (SystemClock.elapsedRealtime() - mClosedEvent
-                        < Constants.CAMERA_EVENT_DELAY_TIME && mHandler.hasMessages(
-                        Constants.MSG_CAMERA_CLOSED)) {
+                if (SystemClock.elapsedRealtime() - mClosedEvent <
+                        Constants.CAMERA_EVENT_DELAY_TIME &&
+                        mHandler.hasMessages(Constants.MSG_CAMERA_CLOSED)) {
                     mHandler.removeMessages(Constants.MSG_CAMERA_CLOSED);
                 }
                 mHandler.sendEmptyMessageDelayed(Constants.MSG_CAMERA_OPEN,
@@ -119,96 +140,43 @@ public class PopupCameraService extends Service implements Handler.Callback {
         }
     };
 
+    // Service
     @Override
     public void onCreate() {
         CameraManager cameraManager = getSystemService(CameraManager.class);
-        cameraManager.registerAvailabilityCallback(availabilityCallback, null);
+        cameraManager.registerAvailabilityCallback(mAvailabilityCallback, null);
+
         mSensorManager = getSystemService(SensorManager.class);
-        mFreeFallSensor = mSensorManager.getDefaultSensor(Constants.FREE_FALL_SENSOR_ID);
-        mPopupCameraPreferences = new PopupCameraPreferences(this);
-        mSoundPool = new SoundPool.Builder().setMaxStreams(1)
-                .setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .setFlags(AudioAttributes.FLAG_AUDIBILITY_ENFORCED)
-                        .build()).build();
-        String[] soundNames = getResources().getStringArray(R.array.popupcamera_effects_names);
-        mSounds = new int[soundNames.length];
-        for (int i = 0; i < soundNames.length; i++) {
-            mSounds[i] = mSoundPool.load(Constants.POPUP_SOUND_PATH + soundNames[i], 1);
+        mFreeFallSensor = SensorsUtils.getSensor(mSensorManager, "xiaomi.sensor.free_fall");
+
+        IMotor motor = getMotor();
+        if (motor == null) {
+            return;
         }
 
         try {
-            mMotor = IMotor.getService();
-            int status = mMotor.getMotorStatus();
-            if (status == Constants.MOTOR_STATUS_POPUP_OK
-                    || status == Constants.MOTOR_STATUS_TAKEBACK_JAMMED) {
-                mMotor.takebackMotor(1);
+            int status = motor.getMotorStatus();
+            if (status == Constants.MOTOR_STATUS_POPUP_OK ||
+                    status == Constants.MOTOR_STATUS_TAKEBACK_JAMMED) {
+                motor.takebackMotor(1);
                 Thread.sleep(1200);
             }
-            mMotorStatusCallback = new MotorStatusCallback();
-            mMotor.setMotorCallback(mMotorStatusCallback);
         } catch (InterruptedException | RemoteException e) {
             // Do nothing
         }
     }
 
-    private final class MotorStatusCallback extends IMotorCallback.Stub {
-        public MotorStatusCallback() {}
-
-        @Override
-        public void onNotify(MotorEvent event) {
-            int status = event.vaalue;
-            int cookie = event.cookie;
-            if (DEBUG)
-                Log.d(TAG, "onNotify: cookie=" + cookie + ", status=" + status);
-            synchronized (mLock) {
-                if (status == Constants.MOTOR_STATUS_CALIB_OK
-                        || status == Constants.MOTOR_STATUS_CALIB_ERROR) {
-                    showCalibrationResult(status);
-                } else if (status == Constants.MOTOR_STATUS_PRESSED) {
-                    updateMotor(Constants.CLOSE_CAMERA_STATE);
-                    goBackHome();
-                } else if (status == Constants.MOTOR_STATUS_POPUP_JAMMED
-                        || status == Constants.MOTOR_STATUS_TAKEBACK_JAMMED) {
-                    showErrorDialog();
-                }
-            }
-        }
-    }
-
-    protected void calibrateMotor() {
-        synchronized (mLock) {
-            if (mMotorCalibrating)
-                return;
-            if (mMotor == null) {
-                try {
-                    mMotor = IMotor.getService();
-                } catch (RemoteException e) {
-                    // Do nothing
-                }
-                if (mMotor == null)
-                    return;
-            }
-            try {
-                mMotorCalibrating = true;
-                mMotor.calibration();
-            } catch (RemoteException e) {
-                // Do nothing
-            }
-            mHandler.postDelayed(() -> mMotorCalibrating = false, 7000);
-        }
-    }
-
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (DEBUG) Log.d(TAG, "Starting service");
+        if (DEBUG)
+            Log.d(TAG, "Starting service");
         return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
-        if (DEBUG) Log.d(TAG, "Destroying service");
+        if (DEBUG)
+            Log.d(TAG, "Destroying service");
         super.onDestroy();
     }
 
@@ -217,41 +185,81 @@ public class PopupCameraService extends Service implements Handler.Callback {
         return null;
     }
 
-    private void updateMotor(String cameraState) {
+    // Handler.Callback
+    @Override
+    public boolean handleMessage(Message msg) {
+        switch (msg.what) {
+            case Constants.MSG_CAMERA_CLOSED: {
+                updateMotor(Constants.CLOSE_CAMERA_STATE);
+            }
+            break;
+            case Constants.MSG_CAMERA_OPEN: {
+                updateMotor(Constants.OPEN_CAMERA_STATE);
+            }
+            break;
+        }
+        return true;
+    }
+
+    static public IMotor getMotorService() {
+        IMotor motor = null;
+        try {
+            motor = IMotor.getService();
+        } catch (NoSuchElementException | RemoteException e) {
+            // Do nothing
+        }
+        return motor;
+    }
+
+    public IMotor getMotor() {
         if (mMotor == null) {
+            try {
+                mMotor = getMotorService();
+                if (mMotor != null) {
+                    mMotor.setMotorCallback(mMotorCallback);
+                    mMotor.asBinder().linkToDeath((cookie) -> {
+                        mMotor = null;
+                    }, 0);
+                }
+            } catch (RemoteException e) {
+                // Do nothing
+            }
+        }
+        return mMotor;
+    }
+
+    private void updateMotor(String cameraState) {
+        IMotor motor = getMotor();
+        if (motor == null) {
             return;
         }
         final Runnable r = () -> {
             mMotorBusy = true;
             try {
-                int status = mMotor.getMotorStatus();
+                int status = motor.getMotorStatus();
                 if (DEBUG)
-                    Log.d(TAG, "updateMotor: status=" + status + ", cameraState=" + cameraState);
-                if (cameraState.equals(Constants.OPEN_CAMERA_STATE)
-                        && (status == Constants.MOTOR_STATUS_TAKEBACK_OK
-                                   || status == Constants.MOTOR_STATUS_CALIB_OK)) {
-                    lightUp();
-                    playSoundEffect(Constants.OPEN_CAMERA_STATE);
-                    mMotor.popupMotor(1);
+                    Log.d(TAG, "updateMotor: status=" + status);
+                if (cameraState.equals(Constants.OPEN_CAMERA_STATE) &&
+                        (status == Constants.MOTOR_STATUS_TAKEBACK_OK ||
+                         status == Constants.MOTOR_STATUS_CALIB_OK)) {
+                    motor.popupMotor(1);
                     mSensorManager.registerListener(mFreeFallListener, mFreeFallSensor,
                             SensorManager.SENSOR_DELAY_NORMAL);
-                } else if (cameraState.equals(Constants.CLOSE_CAMERA_STATE)
-                        && status == Constants.MOTOR_STATUS_POPUP_OK) {
-                    lightUp();
-                    playSoundEffect(Constants.CLOSE_CAMERA_STATE);
-                    mMotor.takebackMotor(1);
+                } else if (cameraState.equals(Constants.CLOSE_CAMERA_STATE) &&
+                        status == Constants.MOTOR_STATUS_POPUP_OK) {
+                    motor.takebackMotor(1);
                     mSensorManager.unregisterListener(mFreeFallListener, mFreeFallSensor);
                 } else {
                     mMotorBusy = false;
-                    if (status == Constants.MOTOR_STATUS_POPUP_JAMMED
-                            || status == Constants.MOTOR_STATUS_TAKEBACK_JAMMED
-                            || status == Constants.MOTOR_STATUS_CALIB_ERROR
-                            || status == Constants.MOTOR_STATUS_REQUEST_CALIB) {
+                    if (status == Constants.MOTOR_STATUS_REQUEST_CALIB ||
+                            status == Constants.MOTOR_STATUS_POPUP_JAMMED ||
+                            status == Constants.MOTOR_STATUS_TAKEBACK_JAMMED ||
+                            status == Constants.MOTOR_STATUS_CALIB_ERROR) {
                         showErrorDialog();
                     }
                     return;
                 }
-            } catch (RemoteException e) {
+            } catch (Exception e) {
                 // Do nothing
             }
             mHandler.postDelayed(() -> mMotorBusy = false, 1200);
@@ -273,45 +281,28 @@ public class PopupCameraService extends Service implements Handler.Callback {
         }
     }
 
-    private void lightUp() {
-        if (mPopupCameraPreferences.isLedAllowed()) {
-            FileUtils.writeLine(Constants.GREEN_LED_PATH, "255");
-            FileUtils.writeLine(Constants.BLUE_LED_PATH, "255");
-
-            mHandler.postDelayed(() -> {
-                FileUtils.writeLine(Constants.GREEN_LED_PATH, "0");
-                FileUtils.writeLine(Constants.BLUE_LED_PATH, "0");
-            }, 1200);
+    private void calibrateMotor() {
+        synchronized (mLock) {
+            IMotor motor = getMotor();
+            if (mMotorCalibrating || motor == null)
+                return;
+            try {
+                mMotorCalibrating = true;
+                motor.calibration();
+            } catch (RemoteException e) {
+                // Do nothing
+            }
         }
     }
 
     private void showCalibrationResult(int status) {
-        if (mErrorDialogShowing) {
-            return;
-        }
-        mErrorDialogShowing = true;
         mHandler.post(() -> {
-            Resources res = getResources();
-            int dialogMessageResId = mMotorCalibrating
-                    ? R.string.popup_camera_calibrate_running
-                    : (status == Constants.MOTOR_STATUS_CALIB_OK
-                                      ? R.string.popup_camera_calibrate_success
-                                      : R.string.popup_camera_calibrate_failed);
-            AlertDialog.Builder alertDialogBuilder =
-                    new AlertDialog.Builder(this, R.style.SystemAlertDialogTheme);
-            alertDialogBuilder.setMessage(res.getString(dialogMessageResId));
-            alertDialogBuilder.setPositiveButton(android.R.string.ok, null);
-            AlertDialog alertDialog = alertDialogBuilder.create();
-            alertDialog.getWindow().setType(WindowManager.LayoutParams.TYPE_KEYGUARD_DIALOG);
-            alertDialog.setCancelable(false);
-            alertDialog.setCanceledOnTouchOutside(false);
-            alertDialog.show();
-            alertDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-                @Override
-                public void onDismiss(DialogInterface dialogInterface) {
-                    mErrorDialogShowing = false;
-                }
-            });
+            Toast.makeText(PopupCameraService.this,
+                    status == Constants.MOTOR_STATUS_CALIB_OK
+                            ? R.string.popup_camera_calibrate_success
+                            : R.string.popup_camera_calibrate_failed,
+                    Toast.LENGTH_LONG)
+                    .show();
         });
     }
 
@@ -327,14 +318,16 @@ public class PopupCameraService extends Service implements Handler.Callback {
             int dialogMessageResId = cameraState.equals(Constants.CLOSE_CAMERA_STATE)
                     ? R.string.popup_camera_takeback_failed_calibrate
                     : R.string.popup_camera_popup_failed_calibrate;
-            AlertDialog alertDialog =
-                    new AlertDialog.Builder(this, R.style.SystemAlertDialogTheme)
-                            .setTitle(res.getString(R.string.popup_camera_tip))
-                            .setMessage(res.getString(dialogMessageResId))
-                            .setPositiveButton(res.getString(R.string.popup_camera_calibrate_now),
-                                    (dialog, which) -> calibrateMotor())
-                            .setNegativeButton(res.getString(android.R.string.cancel), null)
-                            .create();
+            AlertDialog alertDialog = new AlertDialog.Builder(this, R.style.SystemAlertDialogTheme)
+                    .setTitle(res.getString(R.string.popup_camera_tip))
+                    .setMessage(res.getString(dialogMessageResId))
+                    .setPositiveButton(
+                            res.getString(R.string.popup_camera_calibrate_now),
+                            (dialog, which) -> {
+                                calibrateMotor();
+                            })
+                    .setNegativeButton(res.getString(android.R.string.cancel), null)
+                    .create();
             alertDialog.getWindow().setType(WindowManager.LayoutParams.TYPE_SYSTEM_ALERT);
             alertDialog.setCanceledOnTouchOutside(false);
             alertDialog.show();
@@ -347,36 +340,10 @@ public class PopupCameraService extends Service implements Handler.Callback {
         });
     }
 
-    private void playSoundEffect(String state) {
-        int soundEffect = Integer.parseInt(mPopupCameraPreferences.getSoundEffect());
-        if (soundEffect != -1) {
-            if (state.equals(Constants.CLOSE_CAMERA_STATE)) {
-                soundEffect++;
-            }
-            mSoundPool.play(mSounds[soundEffect], 1.0f, 1.0f, 0,
-                    0, 1.0f);
-        }
-    }
-
     public void goBackHome() {
         Intent homeIntent = new Intent(Intent.ACTION_MAIN);
         homeIntent.addCategory(Intent.CATEGORY_HOME);
         homeIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivityAsUser(homeIntent, null, UserHandle.CURRENT);
-    }
-
-    @Override
-    public boolean handleMessage(Message msg) {
-        switch (msg.what) {
-            case Constants.MSG_CAMERA_CLOSED: {
-                updateMotor(Constants.CLOSE_CAMERA_STATE);
-            }
-            break;
-            case Constants.MSG_CAMERA_OPEN: {
-                updateMotor(Constants.OPEN_CAMERA_STATE);
-            }
-            break;
-        }
-        return true;
     }
 }
